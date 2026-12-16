@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>شمس الرياح - القارب الحقيقي 3D</title>
+    <meta name="claude:search" content="مجسم ثلاثي الأبعاد لقارب كاتاماران بألواح شمسية وتوربينات. يمكن تدويره وتقريبه واختيار زاوية العرض.">
+    <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Cairo', sans-serif; }
+        body { overflow: hidden; background: #0d1b2a; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        .ui-overlay {
+            position: absolute; top: 20px; right: 20px;
+            background: rgba(13, 27, 42, 0.88);
+            backdrop-filter: blur(8px);
+            border: 1px solid #2e8b57; border-radius: 16px;
+            padding: 18px 22px; color: #f5efe6; max-width: 330px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 10;
+        }
+        .ui-overlay h1 { font-family: 'Amiri', serif; color: #2e8b57; font-size: 24px; margin-bottom: 6px; }
+        .ui-overlay p { font-size: 13px; color: #e5dacf; line-height: 1.6; margin-bottom: 12px; }
+        .controls-hint {
+            font-size: 12px; color: #2e8b57; border-top: 1px solid #1b3b5f;
+            padding-top: 10px; display: flex; flex-direction: column; gap: 4px;
+        }
+        .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+        .btn-toggle, .btn-row button {
+            background: linear-gradient(135deg, #1b3b5f, #0d1b2a);
+            color: #2e8b57; border: 1px solid #2e8b57;
+            padding: 8px 10px; border-radius: 8px; cursor: pointer;
+            font-weight: bold; transition: 0.3s; font-size: 13px;
+        }
+        .btn-row button { flex: 1; }
+        .btn-toggle { margin-top: 8px; width: 100%; }
+        .btn-toggle:hover, .btn-row button:hover { background: #2e8b57; color: #fff; }
+        @media (max-width: 600px) {
+            .ui-overlay { top: auto; bottom: 10px; right: 10px; left: 10px; max-width: none; padding: 10px; }
+            .ui-overlay p, .controls-hint { display: none; }
+            .ui-overlay h1 { font-size: 18px; }
+            .btn-row { margin-top: 4px; }
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div class="ui-overlay">
+        <h1>🇸🇦 شمس الرياح - 3D</h1>
+        <p>كاتاماران أبيض بسقف ألواح شمسية وعلم السعودية، مع توربينات رياح عمودية على اليمين واليسار ومولدات تحت الماء في المقدمة وجهاز سحب الطاقة الحركية من حركة الماء في المؤخرة.</p>
+        <div class="controls-hint">
+            <span>🖱️ سحب بالماوس: تدوير واستكشاف تحت القارب</span>
+            <span>🔍 عجلة الماوس: تقريب وتبعيد</span>
+        </div>
+        <div class="btn-row">
+            <button onclick="setView('main')">عام</button>
+            <button onclick="setView('side')">جانبي</button>
+            <button onclick="setView('top')">من فوق</button>
+            <button onclick="setView('turbines')">توربينات الرياح</button>
+            <button onclick="setView('bow')">مولدات المقدمة</button>
+            <button onclick="setView('under')">جهاز المؤخرة</button>
+        </div>
+        <button class="btn-toggle" onclick="toggleRotation()">إيقاف / تشغيل الدوران التلقائي</button>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script>
+    /* ================= الإعداد الأساسي ================= */
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    const FOG_ABOVE = new THREE.Color(0xc9d3dc);
+    const FOG_UNDER = new THREE.Color(0x0b5d7a);
+    scene.fog = new THREE.FogExp2(0xc9d3dc, 0.0038);
+    scene.background = new THREE.Color(0xc9d3dc);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(17, 6, 15);
+    camera.fov = window.innerWidth < window.innerHeight ? 70 : 45;
+    camera.updateProjectionMatrix();
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    const MAXANI = renderer.capabilities.getMaxAnisotropy();
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI / 2 + 0.9;   // السماح برؤية ما تحت الماء
+    controls.minDistance = 4;
+    controls.maxDistance = 60;
+    controls.target.set(0, -0.4, 0);
+
+    /* ================= أدوات الكانفس والخامات ================= */
+    function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+    function makeTex(canvas) { const t = new THREE.CanvasTexture(canvas); t.anisotropy = MAXANI; return t; }
+
+    const skyCanvas = makeCanvas(1024, 512);
+    const sunCanvas = makeCanvas(256, 256);
+    const brandCanvas = makeCanvas(2048, 264);
+    const flagCanvas = makeCanvas(768, 512);
+    const solarCanvas = makeCanvas(256, 192);
+    const boltCanvas = makeCanvas(256, 256);
+    const labelCanvas = makeCanvas(1024, 180);
+    const labelCanvas2 = makeCanvas(1024, 180);
+
+    function drawSky() {
+        const c = skyCanvas.getContext('2d');
+        const g = c.createLinearGradient(0, 0, 0, 512);
+        g.addColorStop(0, '#2a5d9f'); g.addColorStop(0.3, '#5f94c9'); g.addColorStop(0.44, '#a9c8e2');
+        g.addColorStop(0.5, '#e8dccb'); g.addColorStop(0.5001, '#2f6f8a'); g.addColorStop(1, '#06283d');
+        c.fillStyle = g; c.fillRect(0, 0, 1024, 512);
+        for (let n = 0; n < 45; n++) {
+            const cx = Math.random() * 1024, cy = 90 + Math.random() * 130;
+            for (let k = 0; k < 28; k++) {
+                const x = cx + (Math.random() - 0.5) * 110, y = cy + (Math.random() - 0.5) * 18, r = 8 + Math.random() * 20;
+                [-1024, 0, 1024].forEach(o => {
+                    const p = c.createRadialGradient(x + o, y, 0, x + o, y, r);
+                    p.addColorStop(0, 'rgba(255,250,242,0.16)'); p.addColorStop(1, 'rgba(255,250,242,0)');
+                    c.fillStyle = p; c.fillRect(x + o - r, y - r, r * 2, r * 2);
+                });
+            }
+        }
+    }
+    function drawSun() {
+        const c = sunCanvas.getContext('2d');
+        const g = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+        g.addColorStop(0, 'rgba(255,245,220,1)'); g.addColorStop(0.15, 'rgba(255,214,150,0.9)');
+        g.addColorStop(0.4, 'rgba(255,160,90,0.35)'); g.addColorStop(1, 'rgba(255,140,80,0)');
+        c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+    }
+    function drawBrand() {
+        const c = brandCanvas.getContext('2d'), w = 2048, h = 264;
+        c.clearRect(0, 0, w, h);
+        // الشريط الأخضر المتموج
+        const g = c.createLinearGradient(0, 0, w, 0);
+        g.addColorStop(0, 'rgba(13,92,58,0)'); g.addColorStop(0.15, '#0d5c3a');
+        g.addColorStop(0.7, '#1f7a4d'); g.addColorStop(1, 'rgba(13,92,58,0)');
+        c.fillStyle = g; c.beginPath();
+        c.moveTo(0.04 * w, 0.86 * h);
+        c.bezierCurveTo(0.25 * w, 0.62 * h, 0.45 * w, 0.98 * h, 0.98 * w, 0.80 * h);
+        c.bezierCurveTo(0.5 * w, 1.0 * h, 0.3 * w, 0.84 * h, 0.04 * w, 0.86 * h);
+        c.fill();
+        // الشعار: شمس + أمواج + ورقة
+        const cx = 0.46 * w, cy = 0.40 * h;
+        c.strokeStyle = '#f5a623'; c.lineWidth = 6; c.lineCap = 'round';
+        for (let k = 0; k <= 12; k++) {
+            const a = Math.PI + (k / 12) * Math.PI;
+            c.beginPath();
+            c.moveTo(cx + Math.cos(a) * 50, cy + Math.sin(a) * 50);
+            c.lineTo(cx + Math.cos(a) * 68, cy + Math.sin(a) * 68);
+            c.stroke();
+        }
+        const sg = c.createLinearGradient(0, cy - 42, 0, cy + 42);
+        sg.addColorStop(0, '#ffd34d'); sg.addColorStop(1, '#f08a1c');
+        c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, 42, Math.PI, 2 * Math.PI); c.fill();
+        const waves = [['#0d5c3a', 0.62], ['#2aa8a0', 0.72], ['#4a9fd4', 0.82]];
+        waves.forEach(([col, yy]) => {
+            c.strokeStyle = col; c.lineWidth = 10;
+            const y = yy * h;
+            c.beginPath(); c.moveTo(cx - 95, y);
+            c.bezierCurveTo(cx - 40, y - 28, cx + 20, y + 22, cx + 100, y - 8); c.stroke();
+        });
+        c.save(); c.translate(cx + 70, cy + 8); c.rotate(-0.7);
+        c.fillStyle = '#2e8b57'; c.beginPath(); c.moveTo(0, 0);
+        c.quadraticCurveTo(26, -44, 62, -30); c.quadraticCurveTo(54, 12, 0, 0); c.fill();
+        c.restore();
+        // النص
+        c.font = '700 118px Cairo, Amiri, sans-serif';
+        c.fillStyle = '#14603f'; c.direction = 'rtl';
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText('شمس الرياح', 0.68 * w, 0.40 * h);
+    }
+    function drawFlag() {
+        const c = flagCanvas.getContext('2d'), w = 768, h = 512;
+        c.fillStyle = '#006c35'; c.fillRect(0, 0, w, h);
+        c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.direction = 'rtl';
+        let fs = 150; c.font = '700 ' + fs + 'px Amiri, serif';
+        const txt = 'لا إله إلا الله محمد رسول الله';
+        const mw = c.measureText(txt).width;
+        if (mw > w * 0.8) { fs *= (w * 0.8) / mw; c.font = '700 ' + fs + 'px Amiri, serif'; }
+        c.fillText(txt, w / 2, h * 0.36);
+        c.strokeStyle = '#fff'; c.lineCap = 'round';
+        c.lineWidth = 16; c.beginPath(); c.moveTo(w * 0.2, h * 0.68); c.lineTo(w * 0.82, h * 0.68); c.stroke();
+        c.beginPath(); c.moveTo(w * 0.2, h * 0.68); c.quadraticCurveTo(w * 0.14, h * 0.68, w * 0.12, h * 0.62); c.stroke();
+        c.lineWidth = 14; c.beginPath(); c.moveTo(w * 0.74, h * 0.60); c.lineTo(w * 0.74, h * 0.76); c.stroke();
+        c.lineWidth = 18; c.beginPath(); c.moveTo(w * 0.82, h * 0.68); c.lineTo(w * 0.87, h * 0.68); c.stroke();
+    }
+    function drawSolar() {
+        const c = solarCanvas.getContext('2d'), w = 256, h = 192;
+        const g = c.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, '#10337a'); g.addColorStop(1, '#071c47');
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+        const cols = 6, rows = 4, cw = w / cols, ch = h / rows;
+        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+            c.fillStyle = 'rgba(30,70,150,' + (0.25 + 0.15 * ((i + j) % 2)) + ')';
+            c.fillRect(i * cw + 2, j * ch + 2, cw - 4, ch - 4);
+            c.strokeStyle = 'rgba(190,205,230,0.5)'; c.lineWidth = 1;
+            for (let k = 1; k <= 2; k++) {
+                c.beginPath(); c.moveTo(i * cw + cw * k / 3, j * ch + 2); c.lineTo(i * cw + cw * k / 3, (j + 1) * ch - 2); c.stroke();
+            }
+        }
+        c.strokeStyle = 'rgba(205,215,235,0.85)'; c.lineWidth = 2;
+        for (let i = 0; i <= cols; i++) { c.beginPath(); c.moveTo(i * cw, 0); c.lineTo(i * cw, h); c.stroke(); }
+        for (let j = 0; j <= rows; j++) { c.beginPath(); c.moveTo(0, j * ch); c.lineTo(w, j * ch); c.stroke(); }
+    }
+    function drawBolt() {
+        const c = boltCanvas.getContext('2d');
+        c.clearRect(0, 0, 256, 256);
+        const g = c.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#fff176'); g.addColorStop(1, '#ff9800');
+        c.shadowColor = '#ffcc00'; c.shadowBlur = 24;
+        c.fillStyle = g; c.strokeStyle = '#e67e00'; c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(150, 14); c.lineTo(62, 142); c.lineTo(120, 142); c.lineTo(92, 242);
+        c.lineTo(198, 100); c.lineTo(138, 100); c.lineTo(172, 14); c.closePath();
+        c.fill(); c.stroke();
+    }
+    function drawLabel() {
+        drawLabelTo(labelCanvas, 'جهاز سحب الطاقة الحركية من المياه (المؤخرة)');
+        drawLabelTo(labelCanvas2, 'مولدات المقدمة');
+    }
+    function drawLabelTo(cv, txt) {
+        const c = cv.getContext('2d'), w = 1024, h = 180, r = 40;
+        c.clearRect(0, 0, w, h);
+        c.fillStyle = 'rgba(255,255,255,0.92)'; c.strokeStyle = '#1f7a9a'; c.lineWidth = 6;
+        c.beginPath();
+        c.moveTo(r + 6, 6); c.lineTo(w - r - 6, 6); c.quadraticCurveTo(w - 6, 6, w - 6, r + 6);
+        c.lineTo(w - 6, h - r - 6); c.quadraticCurveTo(w - 6, h - 6, w - r - 6, h - 6);
+        c.lineTo(r + 6, h - 6); c.quadraticCurveTo(6, h - 6, 6, h - r - 6);
+        c.lineTo(6, r + 6); c.quadraticCurveTo(6, 6, r + 6, 6); c.closePath();
+        c.fill(); c.stroke();
+        c.font = '700 58px Cairo, sans-serif'; c.fillStyle = '#0d3b66';
+        c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(txt, w / 2, h / 2 + 4);
+    }
+    drawSky(); drawSun(); drawBrand(); drawFlag(); drawSolar(); drawBolt(); drawLabel();
+
+    const skyTexEnv = new THREE.CanvasTexture(skyCanvas);
+    skyTexEnv.mapping = THREE.EquirectangularReflectionMapping;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromEquirectangular(skyTexEnv).texture;
+
+    const brandTex = makeTex(brandCanvas);
+    const flagTex = makeTex(flagCanvas);
+    const solarTex = makeTex(solarCanvas);
+    const boltTex = makeTex(boltCanvas);
+    const labelTex = makeTex(labelCanvas);
+    const labelTex2 = makeTex(labelCanvas2);
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    const sunTex = new THREE.CanvasTexture(sunCanvas);
+
+    function redrawTexts() {
+        drawBrand(); drawFlag(); drawLabel();
+        brandTex.needsUpdate = true; flagTex.needsUpdate = true; labelTex.needsUpdate = true; labelTex2.needsUpdate = true;
+    }
+    if (document.fonts && document.fonts.load) {
+        Promise.all([
+            document.fonts.load('700 100px Cairo', 'شمس الرياح'),
+            document.fonts.load('700 100px Amiri', 'لا إله إلا الله')
+        ]).then(redrawTexts).catch(() => {});
+        document.fonts.ready.then(redrawTexts);
+    }
+
+    /* ================= السماء والإضاءة ================= */
+    const skyMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(900, 48, 24),
+        new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })
+    );
+    skyMesh.renderOrder = -2;
+    scene.add(skyMesh);
+
+    const sunDir = new THREE.Vector3(-0.7, 0.45, 0.56).normalize();
+    const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: sunTex, blending: THREE.AdditiveBlending, fog: false, depthWrite: false, transparent: true
+    }));
+    sunSprite.position.copy(sunDir).multiplyScalar(850);
+    sunSprite.scale.set(260, 260, 1);
+    sunSprite.renderOrder = -1;
+    scene.add(sunSprite);
+
+    scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x1a5a78, 0.6));
+    const sunLight = new THREE.DirectionalLight(0xffd7a8, 1.5);
+    sunLight.position.copy(sunDir).multiplyScalar(60);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.left = -14; sunLight.shadow.camera.right = 14;
+    sunLight.shadow.camera.top = 14; sunLight.shadow.camera.bottom = -14;
+    sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 140;
+    sunLight.shadow.bias = -0.0004;
+    scene.add(sunLight);
+    const rim = new THREE.DirectionalLight(0x8fb4ff, 0.35);
+    rim.position.set(30, 10, -30);
+    scene.add(rim);
+
+    /* ================= الخامات ================= */
+    const matWhite = new THREE.MeshStandardMaterial({ color: 0xf6f6f8, roughness: 0.3, metalness: 0.1 });
+    const matHull = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.15, side: THREE.DoubleSide });
+    const matGlass = new THREE.MeshStandardMaterial({ color: 0x0a0f18, roughness: 0.08, metalness: 0.95 });
+    const matSteel = new THREE.MeshStandardMaterial({ color: 0xd0d4d8, roughness: 0.18, metalness: 1.0 });
+    const matGun = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, roughness: 0.35, metalness: 0.95 });
+    const matDark = new THREE.MeshStandardMaterial({ color: 0x1c1e24, roughness: 0.5, metalness: 0.5 });
+    const matSolar = new THREE.MeshStandardMaterial({ map: solarTex, roughness: 0.25, metalness: 0.7 });
+
+    function add(parent, mesh, x = 0, y = 0, z = 0) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true; mesh.receiveShadow = true;
+        parent.add(mesh);
+        return mesh;
+    }
+    function tube(a, b, r, mat, seg = 8) {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat);
+        m.position.copy(a).addScaledVector(dir, 0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        m.castShadow = true;
+        return m;
+    }
+
+    const boat = new THREE.Group();
+    const oldParts = new THREE.Group(); boat.add(oldParts);
+    boat.rotation.order = 'YXZ';
+    scene.add(boat);
+
+    /* ================= 1. الهيكلان (كاتاماران) ================= */
+    function createHullGeometry() {
+        const L = 13, N = 44;
+        // [x, y, داكن؟]
+        const ring = [
+            [-1, 1, 0], [-1, 0, 0], [-0.99, -0.12, 0], [-0.985, -0.14, 1], [-0.93, -0.4, 1],
+            [-0.62, -0.8, 1], [0, -1, 1], [0.62, -0.8, 1], [0.93, -0.4, 1],
+            [0.985, -0.14, 1], [0.99, -0.12, 0], [1, 0, 0], [1, 1, 0]
+        ];
+        const M = ring.length;
+        const pos = [], col = [], idx = [];
+        for (let i = 0; i <= N; i++) {
+            const t = i / N, z = -L / 2 + t * L;
+            const taper = t < 0.62 ? 1 : 1 - 0.93 * Math.pow((t - 0.62) / 0.38, 1.35);
+            const lift = t > 0.7 ? 1.15 * Math.pow((t - 0.7) / 0.3, 2.2) : 0;
+            ring.forEach(p => {
+                const x = p[0] * 0.9 * taper;
+                const y = p[1] * 1.15 + lift * (1 - (p[1] + 1) / 2) + 0.25 * t * t * t;
+                pos.push(x, y, z);
+                if (p[2]) col.push(0.008, 0.011, 0.018); else col.push(0.85, 0.85, 0.87);
+            });
+        }
+        for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+            const n = (j + 1) % M;
+            const a = i * M + j, b = i * M + n, c = (i + 1) * M + j, d = (i + 1) * M + n;
+            idx.push(a, c, b, b, c, d);
+        }
+        [0, N].forEach(i => {
+            const base = i * M;
+            for (let k = 1; k < M - 1; k++) idx.push(base, base + k, base + k + 1);
+        });
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        return g;
+    }
+    const hullGeo = createHullGeometry();
+    add(boat, new THREE.Mesh(hullGeo, matHull), -2.4, 0.3, 0);
+    add(boat, new THREE.Mesh(hullGeo, matHull), 2.4, 0.3, 0);
+
+    // منصة السطح بين الهيكلين
+    const deckShape = new THREE.Shape();
+    [[-3.3, -6.5], [3.3, -6.5], [3.3, 0.6], [1.1, 4.3], [-1.1, 4.3], [-3.3, 0.6]].forEach((p, i) => {
+        if (i) deckShape.lineTo(p[0], -p[1]); else deckShape.moveTo(p[0], -p[1]);
+    });
+    const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.2, bevelEnabled: false });
+    deckGeo.rotateX(-Math.PI / 2);
+    add(boat, new THREE.Mesh(deckGeo, matWhite), 0, 1.35, 0);
+
+    // شعار شمس الرياح على جانبي الهيكل
+    const brandMat = new THREE.MeshStandardMaterial({
+        map: brandTex, transparent: true, roughness: 0.3, metalness: 0.1,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+    [1, -1].forEach(s => {
+        const g = new THREE.PlaneGeometry(7.4, 0.95);
+        g.rotateY(s * Math.PI / 2);
+        const m = new THREE.Mesh(g, brandMat);
+        m.position.set(s * 3.315, 1.12, -2.6);
+        boat.add(m);
+    });
+
+    /* ================= 2. المقصورة الزجاجية ================= */
+    const cabShape = new THREE.Shape();
+    cabShape.moveTo(-4.5, 1.55); cabShape.lineTo(2.5, 1.55); cabShape.lineTo(1.7, 3.55);
+    cabShape.lineTo(-4.5, 3.55); cabShape.closePath();
+    const cabGeo = new THREE.ExtrudeGeometry(cabShape, { depth: 4.6, bevelEnabled: false });
+    cabGeo.rotateY(-Math.PI / 2);
+    cabGeo.translate(2.3, 0, 0);
+    add(boat, new THREE.Mesh(cabGeo, matWhite));
+
+    // نوافذ جانبية
+    [1, -1].forEach(s => {
+        [-3.55, -2.1, -0.65, 0.8].forEach(zc => {
+            const g = new THREE.PlaneGeometry(1.3, 1.2);
+            g.rotateY(s * Math.PI / 2);
+            const m = new THREE.Mesh(g, matGlass);
+            m.position.set(s * 2.31, 2.75, zc);
+            boat.add(m);
+        });
+    });
+    // الزجاج الأمامي المائل
+    const ang = Math.atan(0.8 / 2);
+    const wsGroup = new THREE.Group();
+    wsGroup.position.set(0, 2.75, 2.04);
+    wsGroup.rotation.x = -ang;
+    const ws = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.29), matGlass);
+    wsGroup.add(ws);
+    [-0.75, 0.75].forEach(x => {
+        const mu = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 0.04), matWhite);
+        mu.position.set(x, 0, 0.015); wsGroup.add(mu);
+    });
+    boat.add(wsGroup);
+    // باب خلفي زجاجي
+    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.6), matGlass);
+    backGlass.rotation.y = Math.PI;
+    backGlass.position.set(0, 2.4, -4.52);
+    boat.add(backGlass);
+
+    // سقف المقصورة
+    add(boat, new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.12, 6.6), matWhite), 0, 3.61, -1.3);
+
+    /* ================= 3. سقف الألواح الشمسية ================= */
+    add(boat, new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.14, 9.2), matWhite), 0, 4.2, -1.65);
+    const cols = 3, rowsN = 6;
+    const pw = (5.5 - 0.2) / cols - 0.06, pl = (8.9 - 0.5) / rowsN - 0.06;
+    for (let r = 0; r < rowsN; r++) for (let c = 0; c < cols; c++) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.05, pl), matSolar);
+        const x = (c - (cols - 1) / 2) * (pw + 0.06);
+        const z = -1.65 + (r - (rowsN - 1) / 2) * (pl + 0.06);
+        add(boat, panel, x, 4.3, z);
+    }
+    // أعمدة السقف
+    [-2.6, 2.6].forEach(x => {
+        add(boat, new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.58, 0.14), matWhite), x, 2.84, -6.05);
+        add(boat, new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), matWhite), x * 0.92, 3.9, 1.9);
+    });
+
+    /* ================= الدرابزين الستانلس ================= */
+    function addRailing(path, baseY, h) {
+        const pts = path.map(p => new THREE.Vector3(p[0], baseY, p[1]));
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i], b = pts[i + 1];
+            const n = Math.max(1, Math.round(a.distanceTo(b) / 0.9));
+            for (let k = 0; k <= n; k++) {
+                const p = a.clone().lerp(b, k / n);
+                boat.add(tube(p, p.clone().setY(baseY + h), 0.03, matSteel));
+            }
+            [h, h * 0.5].forEach(hh => {
+                boat.add(tube(a.clone().setY(baseY + hh), b.clone().setY(baseY + hh), 0.026, matSteel));
+            });
+        }
+    }
+    addRailing([[-3.15, -6.35], [-3.15, 0.45], [-1.0, 3.95], [1.0, 3.95], [3.15, 0.45], [3.15, -6.35]], 1.55, 0.8);
+
+    /* ================= 4. علم المملكة ================= */
+    const poleX = 0, poleZ = -6.0;
+    boat.add(tube(new THREE.Vector3(poleX, 4.27, poleZ), new THREE.Vector3(poleX, 7.7, poleZ), 0.04, matSteel, 12));
+    add(boat, new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 12), matSteel), poleX, 7.74, poleZ);
+
+    const FW = 1.5, FH = 1.0;
+    const flagGroup = new THREE.Group();
+    flagGroup.position.set(poleX, 7.15, poleZ);
+    const flagMat = new THREE.MeshStandardMaterial({ map: flagTex, roughness: 0.6, side: THREE.FrontSide });
+    const gA = new THREE.PlaneGeometry(FW, FH, 24, 12); gA.translate(FW / 2, 0, 0); gA.rotateY(Math.PI / 2);
+    const gB = new THREE.PlaneGeometry(FW, FH, 24, 12); gB.translate(-FW / 2, 0, 0); gB.rotateY(-Math.PI / 2);
+    const flagA = new THREE.Mesh(gA, flagMat);
+    const flagB = new THREE.Mesh(gB, flagMat);
+    flagGroup.add(flagA, flagB);
+    boat.add(flagGroup);
+    [gA, gB].forEach(g => { g.userData.base = g.attributes.position.array.slice(); });
+
+    /* ================= 5. جهاز سحب الطاقة الحركية تحت الماء ================= */
+    const dev = new THREE.Group();
+    dev.position.set(0, -1.5, -3.3);   // جهاز سحب الطاقة في المؤخرة
+    oldParts.add(dev);
+
+    const PZ = 1.05; // موضع المروحة
+    // الهيكل الحامل
+    [-1.15, 1.15].forEach(sx => {
+        [PZ, -2.9].forEach(sz => {
+            dev.add(tube(new THREE.Vector3(sx, -1.15, sz), new THREE.Vector3(sx, 2.85, sz), 0.07, matSteel, 10));
+        });
+        dev.add(tube(new THREE.Vector3(sx, -1.15, PZ), new THREE.Vector3(sx, -1.15, -2.9), 0.07, matSteel));
+        dev.add(tube(new THREE.Vector3(sx, 1.0, PZ), new THREE.Vector3(sx, 1.0, -2.9), 0.05, matSteel));
+    });
+    [PZ, -2.9].forEach(sz => {
+        dev.add(tube(new THREE.Vector3(-1.15, -1.15, sz), new THREE.Vector3(1.15, -1.15, sz), 0.07, matSteel));
+    });
+    add(dev, new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.14, 0.34), matGun), 0, -1.22, PZ);
+
+    // المروحة
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.045, 12, 64), matSteel);
+    add(dev, ring1, 0, 0, PZ + 0.1);
+    add(dev, new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.045, 12, 64), matSteel), 0, 0, PZ - 0.1);
+    [-1, 1].forEach(s => dev.add(tube(new THREE.Vector3(s * 0.93, 0, PZ), new THREE.Vector3(s * 1.15, 0, PZ), 0.05, matSteel)));
+
+    const hubGeo = new THREE.CylinderGeometry(0.2, 0.24, 0.5, 24); hubGeo.rotateX(Math.PI / 2);
+    add(dev, new THREE.Mesh(hubGeo, matGun), 0, 0, PZ);
+    const noseGeo = new THREE.ConeGeometry(0.2, 0.35, 24); noseGeo.rotateX(Math.PI / 2);
+    add(dev, new THREE.Mesh(noseGeo, matSteel), 0, 0, PZ + 0.42);
+
+    const blades = new THREE.Group();
+    blades.position.set(0, 0, PZ);
+    const bs = new THREE.Shape();
+    bs.moveTo(-0.07, 0); bs.lineTo(0.07, 0); bs.lineTo(0.2, 0.62);
+    bs.quadraticCurveTo(0.05, 0.7, -0.1, 0.6); bs.lineTo(-0.07, 0);
+    const bladeGeo = new THREE.ExtrudeGeometry(bs, { depth: 0.025, bevelEnabled: false });
+    for (let i = 0; i < 9; i++) {
+        const pivot = new THREE.Group();
+        pivot.rotation.z = (i / 9) * Math.PI * 2;
+        const b = new THREE.Mesh(bladeGeo, matSteel);
+        b.material.side = THREE.DoubleSide;
+        b.position.y = 0.18; b.rotation.y = 0.7;
+        pivot.add(b); blades.add(pivot);
+    }
+    dev.add(blades);
+    // قرص التمويه الأزرق
+    const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.88, 48),
+        new THREE.MeshBasicMaterial({ color: 0x6fd6ff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+    );
+    disc.position.set(0, 0, PZ + 0.03); disc.renderOrder = 2;
+    dev.add(disc);
+
+    // العمود والوصلات
+    const shaftGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.05, 16); shaftGeo.rotateX(Math.PI / 2);
+    add(dev, new THREE.Mesh(shaftGeo, matSteel), 0, 0, -0.225);
+    [0.3, -0.4].forEach(zc => {
+        const g = new THREE.CylinderGeometry(0.17, 0.17, 0.14, 20); g.rotateX(Math.PI / 2);
+        add(dev, new THREE.Mesh(g, matGun), 0, 0, zc);
+    });
+    const brgGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.3, 24); brgGeo.rotateX(Math.PI / 2);
+    add(dev, new THREE.Mesh(brgGeo, matGun), 0, 0, -1.05);
+    const flGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.12, 28); flGeo.rotateX(Math.PI / 2);
+    add(dev, new THREE.Mesh(flGeo, matSteel), 0, 0, -1.26);
+
+    // صندوق المولد (الجنزير) + شعار البرق
+    const GZ = -2.05;
+    add(dev, new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.25, 1.5), matGun), 0, 0, GZ);
+    add(dev, new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.5), matSteel), 0, 0.7, GZ);
+    add(dev, new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.9), matGun), 0, -0.72, GZ);
+    [[-0.75, -0.9], [0.75, -0.9], [-0.75, 0.9], [0.75, 0.9]].forEach(p => {
+        add(dev, new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.45, 0.14), matSteel), p[0], -0.96, GZ + p[1] * 0.9);
+    });
+    const boltMat = new THREE.MeshBasicMaterial({ map: boltTex, transparent: true, fog: false });
+    [1, -1].forEach(s => {
+        const g = new THREE.PlaneGeometry(0.8, 0.8); g.rotateY(s * Math.PI / 2);
+        const m = new THREE.Mesh(g, boltMat); m.position.set(s * 0.628, 0, GZ);
+        dev.add(m);
+    });
+    // الكابل الصاعد إلى الهيكل
+    const cable = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.8, GZ), new THREE.Vector3(0.45, 1.25, GZ),
+        new THREE.Vector3(0.9, 1.9, GZ + 0.5), new THREE.Vector3(0.6, 2.85, GZ + 0.9)
+    ]);
+    add(dev, new THREE.Mesh(new THREE.TubeGeometry(cable, 32, 0.05, 8), matDark));
+
+    // أسهم تدفق الماء
+    const arrows = [];
+    [0.55, 0, -0.55].forEach((yy, i) => {
+        const mat = new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+        const ag = new THREE.Group();
+        const sg = new THREE.CylinderGeometry(0.05, 0.05, 1.0, 10); sg.rotateX(Math.PI / 2);
+        const s = new THREE.Mesh(sg, mat); s.position.z = 0.3;
+        const hg = new THREE.ConeGeometry(0.14, 0.38, 14); hg.rotateX(-Math.PI / 2);
+        const h = new THREE.Mesh(hg, mat); h.position.z = -0.4;
+        ag.add(s, h);
+        ag.position.set(0, yy, 3);
+        ag.renderOrder = 2;
+        ag.userData = { mat, offset: i * 0.33 };
+        dev.add(ag); arrows.push(ag);
+    });
+
+    const devLight = new THREE.PointLight(0x4fc3ff, 1.2, 10, 2);
+    devLight.position.set(0, 0.2, 2.5);
+    dev.add(devLight);
+
+    // بطاقة التسمية
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, fog: false }));
+    label.scale.set(5.8, 1.02, 1);
+    label.position.set(0, -2.0, -0.5);
+    label.renderOrder = 10;
+    dev.add(label);
+
+    dev.traverse(o => { o.receiveShadow = false; });
+
+    /* ===== توربينات المقدمة (وحدتان في بداية المركب) ===== */
+    function makeTurbineUnit(s) {
+        const g = new THREE.Group();
+        const ringG = new THREE.TorusGeometry(0.93, 0.045, 12, 64);
+        add(g, new THREE.Mesh(ringG, matSteel), 0, 0, 0.1);
+        add(g, new THREE.Mesh(ringG, matSteel), 0, 0, -0.1);
+        add(g, new THREE.Mesh(hubGeo, matGun), 0, 0, 0);
+        add(g, new THREE.Mesh(noseGeo, matSteel), 0, 0, 0.42);
+        const bl = new THREE.Group();
+        for (let i = 0; i < 9; i++) {
+            const pivot = new THREE.Group();
+            pivot.rotation.z = (i / 9) * Math.PI * 2;
+            const b = new THREE.Mesh(bladeGeo, matSteel);
+            b.position.y = 0.18; b.rotation.y = 0.7;
+            pivot.add(b); bl.add(pivot);
+        }
+        g.add(bl);
+        const dsc = new THREE.Mesh(
+            new THREE.CircleGeometry(0.88, 48),
+            new THREE.MeshBasicMaterial({ color: 0x6fd6ff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+        );
+        dsc.position.z = 0.03; dsc.renderOrder = 2; g.add(dsc);
+        const shG = new THREE.CylinderGeometry(0.1, 0.1, 0.8, 16); shG.rotateX(Math.PI / 2);
+        add(g, new THREE.Mesh(shG, matSteel), 0, 0, -0.6);
+        add(g, new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.25, 1.5), matGun), 0, 0, -1.75);
+        [1, -1].forEach(sd => {
+            const pg = new THREE.PlaneGeometry(0.8, 0.8); pg.rotateY(sd * Math.PI / 2);
+            const m = new THREE.Mesh(pg, boltMat); m.position.set(sd * 0.628, 0, -1.75);
+            g.add(m);
+        });
+        const arr = [];
+        [0.55, 0, -0.55].forEach((yy, i) => {
+            const mat = new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+            const ag = new THREE.Group();
+            const sg = new THREE.CylinderGeometry(0.05, 0.05, 1.0, 10); sg.rotateX(Math.PI / 2);
+            const sh = new THREE.Mesh(sg, mat); sh.position.z = 0.3;
+            const hg = new THREE.ConeGeometry(0.14, 0.38, 14); hg.rotateX(-Math.PI / 2);
+            const hd = new THREE.Mesh(hg, mat); hd.position.z = -0.4;
+            ag.add(sh, hd);
+            ag.position.set(0, yy, 3);
+            ag.renderOrder = 2;
+            ag.userData = { mat, offset: i * 0.33 };
+            g.add(ag); arr.push(ag);
+        });
+        g.scale.setScalar(s);
+        return { group: g, blades: bl, disc: dsc, arrows: arr };
+    }
+    const bowUnits = [];
+    [-0.85, 0.85].forEach(x => {
+        const u = makeTurbineUnit(0.55);
+        u.group.position.set(x, -1.1, 5.4);
+        oldParts.add(u.group);
+        bowUnits.push(u);
+        // عمود التثبيت من سطح المقدمة
+        oldParts.add(tube(new THREE.Vector3(x, 1.35, 4.0), new THREE.Vector3(x, -0.76, 4.44), 0.06, matSteel, 10));
+    });
+    oldParts.add(tube(new THREE.Vector3(-0.85, 0.5, 4.18), new THREE.Vector3(0.85, 0.5, 4.18), 0.05, matSteel));
+    oldParts.add(tube(new THREE.Vector3(-0.85, -0.5, 4.38), new THREE.Vector3(0.85, -0.5, 4.38), 0.05, matSteel));
+    const bowLight = new THREE.PointLight(0x4fc3ff, 0.9, 7, 2);
+    bowLight.position.set(0, -1.0, 6.6);
+    oldParts.add(bowLight);
+    const bowLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex2, transparent: true, depthTest: false, fog: false }));
+    bowLabel.scale.set(4.2, 0.74, 1);
+    bowLabel.position.set(0, -2.4, 5.2);
+    bowLabel.renderOrder = 10;
+    oldParts.add(bowLabel);
+    bowUnits.forEach(u => u.group.traverse(o => { o.receiveShadow = false; }));
+
+    /* ================= 6. البحر والبيئة ================= */
+    const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x0f6f93, roughness: 0.08, metalness: 0.1,
+        transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false
+    });
+    const NEAR = 120, NSEG = 100;
+    const nearGeo = new THREE.PlaneGeometry(NEAR, NEAR, NSEG, NSEG);
+    nearGeo.rotateX(-Math.PI / 2);
+    const nearPos = nearGeo.attributes.position;
+    const baseX = new Float32Array(nearPos.count), baseZ = new Float32Array(nearPos.count);
+    for (let i = 0; i < nearPos.count; i++) { baseX[i] = nearPos.getX(i); baseZ[i] = nearPos.getZ(i); }
+    const nearWater = new THREE.Mesh(nearGeo, waterMat);
+    scene.add(nearWater);
+
+    const farShape = new THREE.Shape();
+    farShape.moveTo(-800, -800); farShape.lineTo(800, -800); farShape.lineTo(800, 800); farShape.lineTo(-800, 800); farShape.closePath();
+    const hole = new THREE.Path();
+    const hh = NEAR / 2;
+    hole.moveTo(-hh, -hh); hole.lineTo(-hh, hh); hole.lineTo(hh, hh); hole.lineTo(hh, -hh); hole.closePath();
+    farShape.holes.push(hole);
+    const farGeo = new THREE.ShapeGeometry(farShape); farGeo.rotateX(-Math.PI / 2);
+    scene.add(new THREE.Mesh(farGeo, waterMat));
+
+    // قاع البحر
+    const seabed = new THREE.Mesh(
+        new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x0f5c74, roughness: 1 })
+    );
+    seabed.position.y = -24;
+    scene.add(seabed);
+
+    // أفق المدينة البعيد
+    const city = new THREE.Group();
+    const cityMat = new THREE.MeshStandardMaterial({ color: 0x6e7596, roughness: 0.9 });
+    for (let i = 0; i < 70; i++) {
+        const a = -0.45 + Math.random() * 1.0;
+        const R = 320 + Math.random() * 30;
+        const hgt = 8 + Math.random() * 30 + (i % 17 === 0 ? 30 : 0);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(4 + Math.random() * 6, hgt, 4 + Math.random() * 6), cityMat);
+        b.position.set(Math.cos(a) * R, hgt / 2 - 1, Math.sin(a) * R);
+        city.add(b);
+    }
+    scene.add(city);
+
+    // الفقاعات تحت الماء
+    const bubN = 260;
+    const bGeo = new THREE.BufferGeometry();
+    const bArr = new Float32Array(bubN * 3), bSpd = new Float32Array(bubN);
+    for (let i = 0; i < bubN; i++) {
+        bArr[i * 3] = (Math.random() - 0.5) * 14;
+        bArr[i * 3 + 1] = -Math.random() * 9;
+        bArr[i * 3 + 2] = (Math.random() - 0.5) * 16;
+        bSpd[i] = 0.3 + Math.random() * 0.7;
+    }
+    bGeo.setAttribute('position', new THREE.BufferAttribute(bArr, 3));
+    const bubbles = new THREE.Points(bGeo, new THREE.PointsMaterial({ color: 0xcfefff, size: 0.09, transparent: true, opacity: 0.75, depthWrite: false }));
+    bubbles.renderOrder = 2;
+    scene.add(bubbles);
+
+    /* ================= التحكم بالكاميرا ================= */
+    let autoRotate = true;
+    function toggleRotation() { autoRotate = !autoRotate; }
+    const views = {
+        main: { p: [17, 6, 15], t: [0, -0.4, 0] },
+        side: { p: [24, 2.8, 5], t: [0, 0.2, -0.8] },
+        top: { p: [0, 40, 0.5], t: [0, 0, -0.5] },
+        bow: { p: [5, -1.8, 11], t: [0, -1.2, 5] },
+        turbines: { p: [0, 9, -19], t: [0, 5.2, -5] },
+        under: { p: [7.5, -2.2, -1.5], t: [0, -1.6, -3.8] }
+    };
+    let viewGoal = null;
+    function setView(name) {
+        view = name;
+        const v = views[name];
+        viewGoal = { p: new THREE.Vector3(...v.p), t: new THREE.Vector3(...v.t) };
+        autoRotate = false;
+        boat.rotation.y = 0;
+    }
+
+    /* ================= الحلقة الرئيسية ================= */
+    const clock = new THREE.Clock();
+    let tm = 0, wasUnder = null;
+
+    function setUnder(u) {
+        if (u === wasUnder) return;
+        wasUnder = u;
+        if (u) {
+            scene.fog.color.copy(FOG_UNDER); scene.fog.density = 0.045;
+            scene.background = FOG_UNDER.clone();
+        } else {
+            scene.fog.color.copy(FOG_ABOVE); scene.fog.density = 0.0038;
+            scene.background = FOG_ABOVE.clone();
+        }
+        skyMesh.visible = !u; sunSprite.visible = !u; city.visible = !u;
+    }
+
+    /* ===== تحسين مظهر القارب ===== */
+    const teal = new THREE.MeshStandardMaterial({ color: 0x0f8f8a, roughness: 0.18, metalness: 0.55 });
+    const led = new THREE.MeshBasicMaterial({ color: 0x7ff6ee });
+    const warm = new THREE.MeshBasicMaterial({ color: 0xffc97a });
+    const box = (w, h, d, m, x, y, z) => add(boat, new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m), x, y, z);
+    [-1, 1].forEach(sd => {
+        box(0.05, 0.2, 8.6, teal, sd * 3.31, 0.48, -2.1);          // شريط تيل على الهيكل
+        box(0.06, 0.035, 8.6, led, sd * 3.32, 1.36, -2.1);         // خط إضاءة
+        box(0.04, 0.07, 9.2, led, sd * 2.91, 4.14, -1.65);         // إضاءة حافة السقف
+        [-3.55, -2.1, -0.65, 0.8].forEach(z => box(0.02, 0.09, 1.15, warm, sd * 2.325, 2.2, z));
+        box(0.07, 0.1, 6.4, teal, sd * 2.33, 3.46, -1.3);
+    });
+    // مقدمة سقف انسيابية
+    const noseRoof = add(boat, new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 0.14, 48, 1, false, -Math.PI / 2, Math.PI), matWhite), 0, 4.2, 2.95);
+    noseRoof.scale.z = 0.55;
+    // صاري ورادار
+    boat.add(tube(new THREE.Vector3(0, 4.3, 3.2), new THREE.Vector3(0, 5.3, 3.0), 0.06, matWhite));
+    box(1.0, 0.08, 0.16, matWhite, 0, 5.33, 3.0);
+    add(boat, new THREE.Mesh(new THREE.SphereGeometry(0.2, 20, 12), matWhite), 0, 5.55, 3.0);
+
+    /* ===== توربينات رياح عمودية فوق السقف ===== */
+    const rotors = [];
+    [-3.9, 3.9].forEach(x => {
+        const sd = Math.sign(x);
+        const arm = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(sd * 2.7, 2.6, -3.2), new THREE.Vector3(sd * 3.2, 4.3, -4.2),
+            new THREE.Vector3(sd * 3.7, 5.5, -5.0), new THREE.Vector3(x, 6.0, -5.4)
+        ]);
+        add(boat, new THREE.Mesh(new THREE.TubeGeometry(arm, 40, 0.18, 12), matWhite));
+        const r = new THREE.Group(); r.position.set(x, 6.95, -5.4);
+        for (let i = 0; i < 3; i++) {
+            const pts = [];
+            for (let k = 0; k <= 20; k++) {
+                const t = k / 20, a = i * 2.094 + t * 2.1, rad = 0.12 + Math.sin(t * Math.PI) * 0.65;
+                pts.push(new THREE.Vector3(Math.cos(a) * rad, t * 1.8 - 0.9, Math.sin(a) * rad));
+            }
+            add(r, new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.07, 8), matWhite));
+        }
+        add(r, new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.9, 8), matSteel));
+        boat.add(r); rotors.push(r);
+    });
+
+    /* ===== لمسات واقعية ===== */
+    function rippleTexture(repeat) {
+        const N = 256, cv = makeCanvas(N, N), c = cv.getContext('2d'), im = c.createImageData(N, N);
+        const waves = [];
+        for (let k = 0; k < 24; k++) waves.push([Math.round(Math.random() * 14 - 7), Math.round(Math.random() * 14 - 7), Math.random() * 6.28]);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            let dx = 0, dy = 0;
+            waves.forEach(([a, b, p]) => {
+                const l = Math.hypot(a, b) || 1;
+                const d = Math.cos(6.2832 * (a * x + b * y) / N + p) / l;
+                dx += a * d; dy += b * d;
+            });
+            const i = (y * N + x) * 4, nx = -dx * 0.12, ny = -dy * 0.12, len = Math.hypot(nx, ny, 1);
+            im.data[i] = 128 + 127 * nx / len; im.data[i + 1] = 128 + 127 * ny / len;
+            im.data[i + 2] = 128 + 127 / len; im.data[i + 3] = 255;
+        }
+        c.putImageData(im, 0, 0);
+        const t = makeTex(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat);
+        return t;
+    }
+    const rippleNear = rippleTexture(10);
+    const rippleFar = rippleNear.clone(); rippleFar.repeat.set(1 / 12, 1 / 12); rippleFar.needsUpdate = true;
+    waterMat.color.set(0x0c5670); waterMat.roughness = 0.12; waterMat.metalness = 0.35; waterMat.opacity = 0.78;
+    waterMat.normalMap = rippleNear; waterMat.normalScale.set(0.45, 0.45);
+    const farMat = waterMat.clone(); farMat.normalMap = rippleFar;
+    scene.children.forEach(o => { if (o.geometry === farGeo) o.material = farMat; });
+
+    // زبد الأمواج خلف القارب
+    const foamCv = makeCanvas(128, 512), fc = foamCv.getContext('2d');
+    for (let i = 0; i < 2600; i++) {
+        const v = Math.random(), x = 64 + (Math.random() - 0.5) * (30 + v * 95);
+        fc.fillStyle = 'rgba(255,255,255,' + (0.5 * (1 - v)) + ')';
+        fc.beginPath(); fc.arc(x, v * 512, 1 + Math.random() * 3, 0, 6.29); fc.fill();
+    }
+    const foamTex = makeTex(foamCv);
+    const wake = new THREE.Group(); scene.add(wake);
+    [-2.4, 2.4].forEach(x => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 14).rotateX(-Math.PI / 2),
+            new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, depthWrite: false }));
+        m.position.set(x, 0.14, -13.4); m.renderOrder = 3; wake.add(m);
+    });
+
+    // أطواق النجاة
+    const lifeMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.55 });
+    [[-3.2, -4.6], [3.2, -4.6], [-3.2, -1.2], [3.2, -1.2]].forEach(([x, z]) => {
+        const r = add(boat, new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.09, 12, 32), lifeMat), x, 2.0, z);
+        r.rotation.y = Math.PI / 2;
+    });
+
+    // تصحيح الألوان للعرض السينمائي
+    const seen = new Set();
+    scene.traverse(o => {
+        const m = o.material;
+        if (!m || seen.has(m)) return;
+        seen.add(m);
+        if (!m.vertexColors && m.color) m.color.convertSRGBToLinear();
+        if (m.map) { m.map.encoding = THREE.sRGBEncoding; m.map.needsUpdate = true; }
+        if (m.isMeshBasicMaterial || m.isSpriteMaterial) m.toneMapped = false;
+        m.needsUpdate = true;
+    });
+    if (farMat.color) farMat.color.copy(waterMat.color);
+    skyTexEnv.encoding = THREE.sRGBEncoding; skyTexEnv.needsUpdate = true;
+    scene.environment = pmrem.fromEquirectangular(skyTexEnv).texture;
+    let view = 'main';
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        tm += dt;
+
+        // أمواج الماء القريبة
+        for (let i = 0; i < nearPos.count; i++) {
+            const x = baseX[i], z = baseZ[i];
+            const d = Math.max(Math.abs(x), Math.abs(z));
+            const k = 1 - Math.min(1, Math.max(0, (d - 40) / 20));
+            const y = k * (Math.sin(x * 0.35 + tm * 1.4) * 0.05 + Math.sin(z * 0.3 + tm * 1.1) * 0.05 + Math.sin((x + z) * 0.6 + tm * 2.0) * 0.02);
+            nearPos.setY(i, y);
+        }
+        nearPos.needsUpdate = true;
+        nearGeo.computeVertexNormals();
+
+        // طفو القارب
+        boat.position.y = Math.sin(tm * 1.4) * 0.06;
+        boat.rotation.z = Math.sin(tm * 1.1) * 0.015;
+        boat.rotation.x = Math.sin(tm * 0.9) * 0.01;
+        if (autoRotate) boat.rotation.y += dt * 0.15;
+
+        rotors.forEach(r => { r.rotation.y += dt * 3; });
+
+        // المروحة والأسهم
+        blades.rotation.z -= dt * 6;
+        disc.rotation.z -= dt * 3;
+        bowUnits.forEach(u => {
+            u.blades.rotation.z -= dt * 6;
+            u.disc.rotation.z -= dt * 3;
+            u.arrows.forEach(a => {
+                const ph = (tm * 0.9 + a.userData.offset) % 1;
+                a.position.z = 3.3 - ph * 2.8;
+                a.userData.mat.opacity = Math.sin(ph * Math.PI) * 0.9;
+            });
+        });
+        arrows.forEach(a => {
+            const ph = (tm * 0.9 + a.userData.offset) % 1;
+            a.position.z = 4.3 - ph * 3.0;
+            a.userData.mat.opacity = Math.sin(ph * Math.PI) * 0.9;
+        });
+
+        // الفقاعات
+        const bp = bGeo.attributes.position;
+        for (let i = 0; i < bubN; i++) {
+            let y = bp.getY(i) + bSpd[i] * dt;
+            if (y > -0.1) y = -9;
+            bp.setY(i, y);
+            bp.setX(i, bp.getX(i) + Math.sin(tm * 2 + i) * 0.002);
+        }
+        bp.needsUpdate = true;
+
+        // رفرفة العلم
+        [gA, gB].forEach(g => {
+            const p = g.attributes.position, b = g.userData.base;
+            for (let i = 0; i < p.count; i++) {
+                const dist = Math.abs(b[i * 3 + 2]);
+                p.setX(i, b[i * 3] + Math.sin(dist * 3.2 - tm * 5) * 0.12 * (dist / FW));
+            }
+            p.needsUpdate = true;
+            g.computeVertexNormals();
+        });
+
+        // الانتقال الناعم بين الزوايا
+        if (viewGoal) {
+            camera.position.lerp(viewGoal.p, 0.07);
+            controls.target.lerp(viewGoal.t, 0.07);
+            if (camera.position.distanceTo(viewGoal.p) < 0.05) viewGoal = null;
+        }
+
+        // حركة الموج والزبد، وإظهار الشرح في اللقطات القريبة فقط
+        rippleNear.offset.set(tm * 0.012, tm * 0.02);
+        rippleFar.offset.set(tm * 0.012, tm * 0.02);
+        foamTex.offset.y = tm * 0.25; foamTex.wrapT = THREE.RepeatWrapping;
+        wake.rotation.y = boat.rotation.y;
+        const close = view === 'bow' || view === 'under';
+        label.visible = view === 'under'; bowLabel.visible = view === 'bow';
+        arrows.forEach(a => a.visible = close); bowUnits.forEach(u => u.arrows.forEach(a => a.visible = close));
+
+        setUnder(camera.position.y < 0);
+        controls.update();
+        renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.fov = window.innerWidth < window.innerHeight ? 70 : 45;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+    </script>
+</body>
+</html>
